@@ -1,0 +1,86 @@
+#!/bin/sh
+
+# Helper script for git-repo-notify to send out UDP notifies when any
+# git repository is updated.
+
+# This script is called from that script.  Meaning that this can can
+# be modified and will be loaded as a natural course of operation
+# without any need to restart the running notification program itself.
+
+# Copyright 2025 Bob Proulx <bob@proulx.com>
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Written by Bob Proulx <bob@proulx.com>
+
+# Ensure a standard behavior regardless of caller locale setting.
+export LC_ALL=C
+
+# Debug trail...
+exec >>/var/tmp/git-repo-notify.out 2>&1
+# Too much noise from last-modified files, whatever is updating those...
+# echo "$1"
+
+datafile="/srv/vcs/git/.00mirror-list"
+
+unset iplist
+while read ip junk; do
+    # Comments on the same line are read into junk and ignored.
+    case $ip in
+        *#*) continue ;;        # comment line
+        "") continue ;;         # blank line
+    esac
+    iplist=${iplist+$iplist }$ip # append ip onto list
+done < "$datafile"
+
+case $1 in
+    # Just as a reduction of noise ignore some noisy patterns.
+    /srv/vcs/git/*.git/*/last-modified)
+        # Not sure what is thumping out last-modified files but ignore them.
+        : ignore
+        ;;
+    /srv/vcs/git/cgitrepos*)
+        : ignore
+        ;;
+    /srv/vcs/git/repolist-*)
+        : ignore
+        ;;
+    /srv/vcs/git/project-list)
+        : ignore
+        ;;
+    /srv/vcs/git/.nfs*)
+        : ignore
+        ;;
+    /srv/vcs/git/*.git/*)
+        #echo "debug: Processing: $1"
+        # An incoming entry such as:
+        #   /srv/vcs/git/emacs.git/objects/59/f667c1c740fe1015e04407d7da2fbc0e5ced47
+        #   /srv/vcs/git/emacs/elpa.git/objects/info/packs
+        # is converted to just the project directory:
+        #   emacs.git
+        #   emacs/elpa.git
+        project=$(echo "$1" | sed 's@^/srv/vcs/git/@@;s@\.git/.*@.git@')
+        # Why does netcat hang?
+        # echo "$project" | nc -u -q0 us.cgit.savannah.gnu.org 9417
+        # Give up and use socat which works.
+        for ip in $iplist; do
+            #echo "+ echo $project | socat -u - UDP:$ip:9417"
+            echo "$project" | socat -u - "UDP:$ip:9417"
+        done
+        ;;
+    *)
+        echo "debug: unmatched $1"
+        ;;
+esac
+
+exit 0

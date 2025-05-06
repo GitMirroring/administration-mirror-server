@@ -1,0 +1,38 @@
+This is a small collection of files needed to set up a remote mirror
+of a source repository.
+
+This requires the inotifywait command from the inotify-tools package
+to be installed.  And also socat.
+
+    apt-get install inotify-tools socat
+
+The systemd/system/git-notify.service file is a systemd service unit
+file which when installed will instruct system to start the
+git-repo-notify service process.
+
+The git-repo-notify program sets up inotifywait on the source
+repository directories.  It alls git-repo-notify-helper to send the
+notifications.  This two part paradigm has the advantage that only the
+small core is run as a daemon process.  The helper can then be
+modified and the daemon is not needed to be restarted.
+
+The git-repo-notify-helper is called with the file path of the file
+that was modified which triggered the inotifywait.  It reduces the
+path to the name of the git repository.  It then sends a UDP packet to
+all registered mirror servers notifying them that updates on the
+primary have been made and that they should queue an rsync update.  A
+dot file .00mirror-list contains the IP addresses of the mirrors to be
+updated.  It's a dot file so that it is not propagated itself in the
+rsync update.
+
+This assumes that rsync has been configured to allow the secondaries
+to rsync an update from the primary.
+
+All of the files in this collection are free software.
+
+Copyright 2025 Bob Proulx
+
+Copying and distribution of this file, with or without modification,
+are permitted in any medium without royalty provided the copyright
+notice and this notice are preserved.  This file is offered as-is,
+without any warranty.

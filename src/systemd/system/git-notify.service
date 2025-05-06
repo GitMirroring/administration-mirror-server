@@ -1,0 +1,9 @@
+[Unit]
+Description=git notify service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/git-repo-notify
+
+[Install]
+WantedBy=multi-user.target

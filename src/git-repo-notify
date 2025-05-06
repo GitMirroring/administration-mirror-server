@@ -1,0 +1,157 @@
+#!/bin/sh
+
+# Start inotifywait on git repositories and notify of updates.
+
+# Copyright 2025 Bob Proulx <bob@proulx.com>
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Written by Bob Proulx <bob@proulx.com>
+
+# Ensure a standard behavior regardless of caller locale setting.
+export LC_ALL=C
+
+# The inotifywait command provides no simple option that will run the
+# command and exit succesfully if the command exists.  But the help
+# option will incorrect exit 1 value.  Maybe this will get fixed some
+# day so use it cautiously to determine if inotifywait is available.
+#
+#     $ sh -c '(inotifywait --help >/dev/null) ; echo $?'
+#     1
+#     $ sh -c '(doesnotexist) >/dev/null 2>&1 ; echo $?'
+#     127
+
+cmd=inotifywait
+if ($cmd --help) >/dev/null 2>&1; rc=$?; [ $rc -ne 1 ] && [ $rc -ne 0 ]; then
+  echo "Error: missing inotifywait command: install inotify-tools package" 1>&2
+  exit 1
+fi
+
+# inotifywait options used
+# -q, --quiet
+#        If specified once, the program will be less verbose.
+#        Specifically, it will not state when it has completed
+#        establishing all inotify watches.
+# -m, --monitor
+#        Instead of exiting after receiving a single event, execute
+#        indefinitely.  The default behaviour is to exit after the first
+#        event occurs.
+# -r, --recursive
+#        Watch all subdirectories of any directories passed as arguments.
+#        Watches will be set up recursively to an unlimited depth.
+#        Symbolic links are not traversed.  Newly created subdirectories
+#        will also be watched.
+#
+#        Warning: If you use this option while watching the root
+#        directory of a large tree, it may take quite a while until all
+#        inotify watches are established, and events will not be received
+#        in this time.  Also, since one inotify watch will be established
+#        per subdirectory, it is possible that the maximum amount of
+#        inotify watches per user will be reached.  The default maximum
+#        is 8192; it can be increased by writing to
+#        /proc/sys/fs/inotify/max_user_watches.
+# -e <event>, --event <event>
+#        Listen for specific event(s) only.  The events which can be
+#        listened for are listed in the EVENTS section.  This option can
+#        be specified more than once.  If omitted, all events are
+#        listened for.
+# --format <fmt>
+#        Output in a user-specified format, using printf-like syntax.
+#        The event strings output are limited to around 4000 characters
+#        and will be truncated to this length.  The following conversions
+#        are supported:
+#
+#        %w     This will be replaced with the name of the Watched
+#               file on which an event occurred.  When an event occurs
+#               within a Watched directory or when watching with
+#               fanotify, this will be replaced with the name of the
+#               Directory in which the event occurred.
+#
+#        %f     When an event occurs within a Watched directory or
+#               when watching with fanotify, this will be replaced
+#               with the name of the File which caused the event to
+#               occur.  Otherwise, this will be replaced with an empty
+#               string.
+#
+#        %e     Replaced with the Event(s) which occurred, comma-separated.
+#
+#        %Xe    Replaced with the Event(s) which occurred, separated by
+#               whichever character is in the place of `X'.
+#
+#        %T     Replaced with the current Time in the format specified
+#               by the --timefmt option, which should be a format
+#               string suitable for passing to strftime(3).
+#
+#        %0     Replaced with NUL.
+#
+#        %n     Replaced with Line Feed.
+
+# xargs options used
+# -0, --null
+#        Input items are terminated by a null character instead of by
+#        whitespace, and the quotes and backslash are not special (every
+#        character is taken literally).  Disables the end of file string,
+#        which is treated like any other argument.  Useful when input
+#        items might contain white space, quote marks, or backslashes.
+#        The GNU find -print0 option produces input suitable for this
+#        mode.
+# -r, --no-run-if-empty
+#        If the standard input does not contain any nonblanks, do not run
+#        the command.  Normally, the command is run once even if there is
+#        no input.  This option is a GNU extension.
+# -n max-args, --max-args=max-args
+#        Use at most max-args arguments per command line.  Fewer than
+#        max-args arguments will be used if the size (see the -s option)
+#        is exceeded, unless the -x option is given, in which case xargs
+#        will exit.
+
+# We must handle arbitrary file names with arbitrary whitespace.
+# Files with spaces in them will occur.  Files with newlines in them
+# will occur.  This is inevitable.  These are the problem cases.
+# These are the cases that create security problems since we are
+# running this script program with elevated privileges any mishandling
+# of whitespace in file names is intolerable.
+#
+# Therefore use the --format %0 and --no-newine options to emit the
+# file name verbatim using an unambiguous format.  This requires that
+# the code receiving this zero terminated string process null
+# terminated strings correctly.  Here I am choosing to use xargs -0 to
+# receive the z-string and to pass it as one argument to an inline
+# shell script.
+
+# There are at least 80k directories with a Linux kernel default of
+# 64k needing an increase in teh number of max watches.
+
+max_user_watches=131072
+read tmp < /proc/sys/fs/inotify/max_user_watches
+if [ "$tmp" -lt "$max_user_watches" ]; then
+    echo 131072 > /proc/sys/fs/inotify/max_user_watches
+fi
+# nfs1 is running Trisquel 8 with inotify-tools 3.14 which does not
+# support zero terminated string output.  Comment this out and save
+# for later for use on upgraded systems which later add support for
+# this feature.
+#
+# inotifywait -qmr -e 'moved_to,create,attrib' \
+#             --format '%w%f%0' --no-newline /srv/vcs/git |
+#     xargs -0rn1 git-repo-notifyer-helper
+#
+# Use the non-zero-terminated output format which is good enough.
+#
+# Example file argument parameter:
+#   /srv/vcs/git/test-project.git/foo
+inotifywait -qmr -e 'moved_to,create,delete,modify,attrib' \
+            --format '%w%f' /srv/vcs/git |
+    xargs -rn1 git-repo-notify-helper
+
+exit 0
